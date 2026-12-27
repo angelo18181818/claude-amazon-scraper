@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         claude-amazon-scraper
 // @namespace    https://github.com/angelo18181818/claude-amazon-scraper
-// @version      2.4.0
+// @version      2.5.0
 // @description  Claude sends a link; your browser opens the Amazon page, scrolls it and sends the data back.
 // @match        https://www.amazon.it/*
 // @match        https://www.amazon.com/*
@@ -38,6 +38,7 @@
   const HOSTS = ['www.amazon.it', 'www.amazon.com'];
   const PROTOCOL = 'https:';
   const MAX_PAGES = 10;
+  const MAX_SEARCH_PAGES = 30;   // search results only
   const MAX_TERMS = 40;          // terms typed in the search box per job
   const PACE = 1;                // pauses: 1 normal, 0.5 halved, 2 doubled
   const FINAL_WAIT = 5000;       // ms after the last page, so BookBeam can load
@@ -46,7 +47,7 @@
   const BOOK_TIMEOUT = 30000;    // ms at most for the data of a book
   const CLICK_WAIT = 12000;      // ms at most for new content after a click
   const STARS = ['one_star', 'two_star', 'three_star', 'four_star', 'five_star', 'positive', 'critical', 'all_stars'];
-  const JOB_TTL = 30 * 60000;    // ms: an older job is no longer valid
+  const JOB_TTL = 90 * 60000;    // ms: an older job is no longer valid
 
   let busy = false;    // this tab is working
   let stopped = false; // Claude ended the request: this tab stops too
@@ -142,7 +143,7 @@
     const u = validLink(c.url, c.type);
     const pages = Number(c.pages);
     const terms = Array.isArray(c.terms) ? c.terms.filter((t) => typeof t === 'string' && t.length < 80).slice(0, MAX_TERMS) : [];
-    if (!u || !Number.isInteger(pages) || pages < 1 || pages > MAX_PAGES || (c.type === 'suggest' && !terms.length)) {
+    if (!u || !Number.isInteger(pages) || pages < 1 || pages > (c.type === 'search' ? MAX_SEARCH_PAGES : MAX_PAGES) || (c.type === 'suggest' && !terms.length)) {
       await report(c.id, 'rejected');
       return;
     }

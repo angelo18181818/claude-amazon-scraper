@@ -13,7 +13,12 @@ Usage:  python scraper.py "<words, code or link>" <pages|all> <type>   [three mo
   books 1 bestsellers                 50 per page, 2 pages at most; «books», a category number or a link
   books 1 new-releases                same, best-selling recent books
 
-Amazon.com by default; add @it to the type for Amazon.it: search@it, reviews:1,2@it.  «all» = 10 pages at most.
+Amazon.com by default; add @it to the type for Amazon.it: search@it, reviews:1,2@it.  «all» = 30 pages at most for search, newest and
+author, 10 for the other types, 2 for the lists.
+
+Before scrolling more than one page of search, newest or author, only the first page is opened and the script reads
+how many results and pages exist. Fewer pages than asked: the number is lowered. «all» with more than 30 pages: it
+stops and prints the total, so that you can choose a number. With 1 page you get the count and that page.
 
 Keep one Amazon tab open and visible («Waiting for commands» at the bottom left). The local server lives only
 during the request and listens only on this computer. Files are saved in results/. Python 3.8+, no packages.
@@ -29,11 +34,12 @@ HISTORY = HERE / 'rank_history.csv'
 KEY = 'claude_amazon_scraper'   # same value as KEY in the .user.js file
 PORT = 8767
 MAX_PAGES = 10
+MAX_SEARCH_PAGES = 30   # search, newest, author: needs userscript 2.5.0 or newer
 CONFIRM = 4          # seconds to confirm a command, then it is offered to another tab
 GAP = 20             # seconds between one reading and the next
 PICKUP_WAIT = 180    # seconds for the waiting tab to take the command
 START_WAIT = 60      # seconds for the opened page to give its first signal
-JOB_WAIT = 1800      # seconds to scroll and send
+JOB_WAIT = 5400      # seconds to scroll and send
 HOSTS = {'': 'www.amazon.com', 'com': 'www.amazon.com', 'it': 'www.amazon.it'}
 VARIANTS = {'www.amazon.it': ('per anziani', 'per nonni', 'per donne', 'per uomini', 'per bambini', 'per ragazzi', 'per coppie',
                               'per principianti', 'over 50', 'over 60', 'over 70', 'in casa', 'da seduti', 'con video',
@@ -75,7 +81,7 @@ def prepare(text, n, name):
     if link:
         host = urlsplit(text).netloc
         host = 'www.' + host if host.startswith('amazon.') else host
-    most = 2 if kind == 'list' else MAX_PAGES
+    most = {'list': 2, 'search': MAX_SEARCH_PAGES}.get(kind, MAX_PAGES)
     n = 1 if kind == 'book' else most if n == 'all' else int(n) if n.isdigit() else 0
     if not kind or not host or not 1 <= n <= most:
         return None
@@ -352,9 +358,44 @@ def save(r, asked, name):
 
 
 # ---------- one reading at a time ----------
-def ask(url, pages, name, terms=None):
-    global job
+def count(page):
+    """From a results page: (total as written by Amazon, number of pages). None where it is not shown."""
+    m = re.search(r'>\s*(?:[\d.,]+\s*-\s*[\d.,]+\s+(?:dei|di|of)\s+)?((?:(?:più di|oltre|over|more than)\s+)?\d[\d.,]*)'
+                  r'\s+(?:risultat[oi]\s+in|results?\s+for)\b', page)
+    bar = [int(x) for x in re.findall(r's-pagination-(?:item|disabled)[^>]*>\s*(\d+)\s*<', page)]
+    total = re.sub(r'\s+', ' ', m.group(1)) if m else None
+    return total, max(bar) if bar else 1 if total else None
+
+
+def choose(pages, everything, real):
+    """How many pages to scroll; 0 = stop and let the user choose."""
+    if real is None:
+        return 0 if everything else pages
+    return 0 if everything and real > MAX_SEARCH_PAGES else min(pages, real)
+
+
+def ask(url, pages, name, terms=None, everything=False):
+    """Runs one command; searches are counted before they are scrolled."""
     print(url, flush=True)
+    if TYPES[name] != 'search':
+        return save(run(url, pages, name, terms), url, name)
+    r = run(url, 1, name)
+    total, real = count(r['html'])
+    print(f"  TOTAL: results {total or 'not shown'}, pages on Amazon {real or 'not shown'}", flush=True)
+    todo = choose(pages, everything, real)
+    if not todo:
+        print(f'  STOPPED at the first page: choose how many to read ({MAX_SEARCH_PAGES} at most).')
+    elif todo < pages:
+        print(f'  asked for {pages} pages, only {real} exist: reading {todo}')
+    if todo > 1:
+        time.sleep(GAP)
+        r = run(url, todo, name)
+    save(r, url, name)
+
+
+def run(url, pages, name, terms=None):
+    """Hands one command to the waiting tab and returns its result."""
+    global job
     with change:
         job = dict(id=uuid.uuid4().hex, url=url, pages=pages, name=name, terms=terms, offered=-CONFIRM - 1, taken=False, state=None, result=None)
         change.notify_all()
@@ -366,7 +407,7 @@ def ask(url, pages, name, terms=None):
         r, job = job['result'], None
     if not r:
         sys.exit('  No result received.')
-    save(r, url, name)
+    return r
 
 
 def main(args):
@@ -377,7 +418,7 @@ def main(args):
         ready = prepare(text, n, name)
         if not ready:
             sys.exit(f'Not allowed: {text} {n} {name}\n\n{__doc__}')
-        commands += ready
+        commands += [(*c, n == 'all') for c in ready]
     server = ThreadingHTTPServer(('127.0.0.1', PORT), Bridge)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
