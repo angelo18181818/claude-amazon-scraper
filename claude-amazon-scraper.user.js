@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         claude-amazon-scraper
 // @namespace    https://github.com/angelo18181818/claude-amazon-scraper
-// @version      2.5.0
+// @version      2.5.1
 // @description  Claude sends a link; your browser opens the Amazon page, scrolls it and sends the data back.
 // @match        https://www.amazon.it/*
 // @match        https://www.amazon.com/*
@@ -41,9 +41,10 @@
   const MAX_SEARCH_PAGES = 30;   // search results only
   const MAX_TERMS = 40;          // terms typed in the search box per job
   const PACE = 1;                // pauses: 1 normal, 0.5 halved, 2 doubled
-  const FINAL_WAIT = 5000;       // ms after the last page, so BookBeam can load
+  const LAST_SCROLL = 3000;      // ms of scrolling on the last page: its books are already all there
+  const DATA_TIMEOUT = 20000;    // ms at most for the BookBeam data of the last page
   const BOTTOM_WAIT = 12000;     // ms at the bottom with no new page: results are over
-  const SETTLED = 3000;          // ms without new text: the book page is loaded
+  const SETTLED = 3000;          // ms without new text: the data is loaded
   const BOOK_TIMEOUT = 30000;    // ms at most for the data of a book
   const CLICK_WAIT = 12000;      // ms at most for new content after a click
   const STARS = ['one_star', 'two_star', 'three_star', 'four_star', 'five_star', 'positive', 'critical', 'all_stars'];
@@ -348,6 +349,22 @@
     await pause(clamp(rest, 90, 6500));
   }
 
+  // Waits until BookBeam has filled the results: some data is there and nothing changes any more.
+  async function settled() {
+    let before = '';
+    let stableSince = Date.now();
+    let deadline = Date.now() + DATA_TIMEOUT;
+    while (Date.now() < deadline) {
+      await sleep(500);
+      if (document.hidden) { stableSince = Date.now(); deadline = Date.now() + DATA_TIMEOUT; continue; }
+      const cards = [...document.querySelectorAll('[data-component-type="s-search-result"]')];
+      const filled = cards.filter((c) => c.querySelector('.est-sales-day')?.textContent.trim()).length;
+      const now = filled + ':' + cards.reduce((n, c) => n + c.textContent.length, 0);
+      if (now !== before) { before = now; stableSince = Date.now(); }
+      if (filled && Date.now() - stableSince > SETTLED) return;
+    }
+  }
+
   async function scrollResults(job) {
     let current = 1;
     let bottomSince = 0;
@@ -361,18 +378,27 @@
       }
       hidden = false;
 
+      // Last page: a short scroll is enough, BookBeam also fills the books below the screen.
+      if (current >= job.pages) {
+        const end = Date.now() + LAST_SCROLL;
+        while (Date.now() < end && !document.hidden) await gesture();
+        await settled();
+        return { seen: current, reason: 'complete' };
+      }
+
       // Page n has been seen when divider n+1 enters the screen.
       const next = divider(current + 1);
       if (next && next.getBoundingClientRect().top <= innerHeight) {
-        if (current >= job.pages) return { seen: current, reason: 'complete' };
         current += 1;
         report(job.id, 'scrolling', current);
+        continue;
       }
       const el = scroller();
       if (el.scrollTop + innerHeight >= el.scrollHeight - 5) {
         bottomSince = bottomSince || Date.now();
         if (Date.now() - bottomSince > BOTTOM_WAIT) {
-          return { seen: current, reason: current < job.pages ? 'no more pages' : 'complete' };
+          await settled();
+          return { seen: current, reason: 'no more pages' };
         }
         await sleep(500);
       } else {
@@ -774,7 +800,6 @@
     } else {
       for (let i = 0; !cardCount() && i < 30; i++) await sleep(500);
       outcome = await scrollResults(job);
-      await sleep(FINAL_WAIT);
     }
 
     const result = {

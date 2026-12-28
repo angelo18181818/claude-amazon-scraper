@@ -95,6 +95,8 @@ Run `python scraper.py` alone to see every command.
 
 **Updating from 2.4.0:** install the userscript again and replace `scraper.py`. Version 2.5.0 counts results and pages before scrolling and reads up to 30 result pages; reviews and lists keep their limits.
 
+**Updating from 2.5.0:** install the userscript again; `scraper.py` is unchanged. Version 2.5.1 no longer scrolls the whole last page: it moves a few seconds, waits for the BookBeam data and sends the results.
+
 ## What it does not do
 
 - It never opens seller or publisher accounts, sign-in, cart or payment pages.
