@@ -45,7 +45,7 @@ COMMANDS:  python scraper.py "<words, code or link>" <pages|all> <type>
                                   Also reviews:critical, reviews:positive, reviews:all. Names are not saved.
   books 1 bestsellers             Best-seller list. "books", a category number or a link.
   books 1 new-releases            Best-selling recent books.
-search, newest and author first open one page and print how many results and pages exist: tell me the numbers and let me
+search, newest and author also print how many results and pages exist: ask for 1 page first, tell me the numbers and let me
 choose how many pages to read (30 at most). With "all" the tool stops by itself when there are more than 30.
 The code is the 10-character ASIN or ISBN-10 in the address of the book page. Amazon.com is the default: add @it for
 Amazon.it, for example search@it or reviews:1,2@it. Only these two stores and only books.
@@ -96,6 +96,8 @@ Run `python scraper.py` alone to see every command.
 **Updating from 2.4.0:** install the userscript again and replace `scraper.py`. Version 2.5.0 counts results and pages before scrolling and reads up to 30 result pages; reviews and lists keep their limits.
 
 **Updating from 2.5.0:** install the userscript again; `scraper.py` is unchanged. Version 2.5.1 no longer scrolls the whole last page: it moves a few seconds, waits for the BookBeam data and sends the results.
+
+**Updating from 2.5.1:** install the userscript again and replace `scraper.py`. Version 2.5.2 opens each search once instead of twice, scrolls with shorter pauses and closes the last page as soon as its BookBeam data has stopped changing.
 
 ## What it does not do
 

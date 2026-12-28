@@ -16,9 +16,9 @@ Usage:  python scraper.py "<words, code or link>" <pages|all> <type>   [three mo
 Amazon.com by default; add @it to the type for Amazon.it: search@it, reviews:1,2@it.  «all» = 30 pages at most for search, newest and
 author, 10 for the other types, 2 for the lists.
 
-Before scrolling more than one page of search, newest or author, only the first page is opened and the script reads
-how many results and pages exist. Fewer pages than asked: the number is lowered. «all» with more than 30 pages: it
-stops and prints the total, so that you can choose a number. With 1 page you get the count and that page.
+Search, newest and author open the page once and also print how many results and pages exist. To know only the total
+ask for 1 page. With «all» the count comes first; with more than 30 pages it stops and prints the total, so that you
+can choose a number.
 
 Keep one Amazon tab open and visible («Waiting for commands» at the bottom left). The local server lives only
 during the request and listens only on this computer. Files are saved in results/. Python 3.8+, no packages.
@@ -361,7 +361,7 @@ def save(r, asked, name):
 def count(page):
     """From a results page: (total as written by Amazon, number of pages). None where it is not shown."""
     m = re.search(r'>\s*(?:[\d.,]+\s*-\s*[\d.,]+\s+(?:dei|di|of)\s+)?((?:(?:più di|oltre|over|more than)\s+)?\d[\d.,]*)'
-                  r'\s+(?:risultat[oi]\s+in|results?\s+for)\b', page)
+                  r'\s+(?:risultat[oi]\s+(?:in|per)|results?\s+for)\b', page)
     bar = [int(x) for x in re.findall(r's-pagination-(?:item|disabled)[^>]*>\s*(\d+)\s*<', page)]
     total = re.sub(r'\s+', ' ', m.group(1)) if m else None
     return total, max(bar) if bar else 1 if total else None
@@ -375,19 +375,21 @@ def choose(pages, everything, real):
 
 
 def ask(url, pages, name, terms=None, everything=False):
-    """Runs one command; searches are counted before they are scrolled."""
+    """Runs one command; searches also print how many pages exist. The page is opened once, except with «all»."""
     print(url, flush=True)
     if TYPES[name] != 'search':
         return save(run(url, pages, name, terms), url, name)
-    r = run(url, 1, name)
+    r = run(url, 1 if everything else pages, name)
     total, real = count(r['html'])
     print(f"  TOTAL: results {total or 'not shown'}, pages on Amazon {real or 'not shown'}", flush=True)
     todo = choose(pages, everything, real)
-    if not todo:
+    if not everything:
+        if todo < pages:
+            print(f'  asked for {pages} pages, only {real} exist: read {todo}')
+    elif not todo:
         print(f'  STOPPED at the first page: choose how many to read ({MAX_SEARCH_PAGES} at most).')
-    elif todo < pages:
-        print(f'  asked for {pages} pages, only {real} exist: reading {todo}')
-    if todo > 1:
+    elif todo > 1:
+        print(f'  reading {todo}')
         time.sleep(GAP)
         r = run(url, todo, name)
     save(r, url, name)

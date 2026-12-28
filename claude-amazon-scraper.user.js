@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         claude-amazon-scraper
 // @namespace    https://github.com/angelo18181818/claude-amazon-scraper
-// @version      2.5.1
+// @version      2.5.2
 // @description  Claude sends a link; your browser opens the Amazon page, scrolls it and sends the data back.
 // @match        https://www.amazon.it/*
 // @match        https://www.amazon.com/*
@@ -41,10 +41,11 @@
   const MAX_SEARCH_PAGES = 30;   // search results only
   const MAX_TERMS = 40;          // terms typed in the search box per job
   const PACE = 1;                // pauses: 1 normal, 0.5 halved, 2 doubled
-  const LAST_SCROLL = 3000;      // ms of scrolling on the last page: its books are already all there
+  const LAST_SCROLL = 1200;      // ms of scrolling on the last page: its books are already all there
   const DATA_TIMEOUT = 20000;    // ms at most for the BookBeam data of the last page
   const BOTTOM_WAIT = 12000;     // ms at the bottom with no new page: results are over
   const SETTLED = 3000;          // ms without new text: the data is loaded
+  const SETTLED_FAST = 1200;     // the same, when most books of the last page already have data
   const BOOK_TIMEOUT = 30000;    // ms at most for the data of a book
   const CLICK_WAIT = 12000;      // ms at most for new content after a click
   const STARS = ['one_star', 'two_star', 'three_star', 'four_star', 'five_star', 'positive', 'critical', 'all_stars'];
@@ -207,7 +208,7 @@
 
   /* ---------- two-finger touchpad scroll, easy to follow by eye ----------
      The rhythm depends on what is on screen:
-     - a book that sells (BookBeam data): short swipes, long pauses, sometimes a small step back;
+     - a book that sells (BookBeam data): shorter swipes and a brief pause;
      - nothing that sells: stronger swipes and now and then a fast run, which ends as soon as a selling book shows up.
      Gestures: single swipe, two or three quick flicks, slow drag, finger brake.
      A «tempo» that drifts slowly makes some stretches quicker and others calmer. */
@@ -307,10 +308,10 @@
     const calm = reading || interest > 0.4;
 
     // Small step back to see something again, never twice in a row.
-    if (!steppedBack && scroller().scrollTop > innerHeight && chance(calm ? 0.16 : 0.03)) {
+    if (!steppedBack && scroller().scrollTop > innerHeight && chance(reading ? 0.08 : 0.01)) {
       steppedBack = true;
       await swipe(between(0.10, 0.28), -1);
-      await pause(clamp(900 * vary(0.4), 400, 2800));
+      await pause(clamp(500 * vary(0.4), 250, 1200));
       return;
     }
     steppedBack = false;
@@ -323,7 +324,7 @@
         if (look().selling) break;
         await pause(between(30, 190) / tempo);
       }
-      await pause(clamp((interest > 0.4 ? 1500 : 500) * vary(0.35) / tempo, 200, 4500));
+      await pause(clamp((interest > 0.4 ? 450 : 250) * vary(0.35) / tempo, 120, 900));
       return;
     }
 
@@ -338,34 +339,45 @@
         if (!last) await pause(between(15, 110));
       }
     } else {
-      const base = calm ? between(0.16, 0.42) : between(0.30, 0.75);
+      const base = reading ? between(0.16, 0.42) : calm ? between(0.30, 0.60) : between(0.35, 0.80);
       await swipe(clamp(base * tempo ** 0.5 * vary(0.12), 0.12, 0.92), 1, chance(0.14) ? between(0.3, 0.6) : 1);
     }
 
     const v = look();
-    let rest = (180 + (reading ? 900 : 260) * v.fresh + 1300 * v.selling + 350 * interest) * vary(0.38) / tempo;
-    if (chance(0.03)) rest += between(1500, 3500); // now and then just stop
-    else if (!v.selling && chance(0.18)) rest *= 0.3;
-    await pause(clamp(rest, 90, 6500));
+    let rest = (reading ? 180 + 900 * v.fresh : 120 + 50 * v.fresh + 180 * v.selling) * vary(0.38) / tempo;
+    if (chance(0.18)) rest *= 0.3;
+    await pause(clamp(rest, 90, reading ? 5000 : 900)); // never a long stop on the results
   }
 
-  // Waits until BookBeam has filled the results: some data is there and nothing changes any more.
-  async function settled() {
+  // Pages Amazon shows for this search: asking for more would only wait at the bottom.
+  const existingPages = () => Math.max(0, ...[...document.querySelectorAll('.s-pagination-item')].map((e) => Number(e.textContent.trim()) || 0));
+
+  // Books of page n only: Infy Scroll may already be adding the next one.
+  function cardsOf(n) {
+    const after = (d, c) => d.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const start = n > 1 ? divider(n) : null;
+    const end = divider(n + 1);
+    return [...document.querySelectorAll('[data-component-type="s-search-result"]')].filter((c) => (!start || after(start, c)) && (!end || !after(end, c)));
+  }
+
+  // Waits until BookBeam has filled page n: some data is there and nothing changes any more.
+  async function settled(n) {
     let before = '';
     let stableSince = Date.now();
     let deadline = Date.now() + DATA_TIMEOUT;
     while (Date.now() < deadline) {
-      await sleep(500);
+      await sleep(200);
       if (document.hidden) { stableSince = Date.now(); deadline = Date.now() + DATA_TIMEOUT; continue; }
-      const cards = [...document.querySelectorAll('[data-component-type="s-search-result"]')];
+      const cards = cardsOf(n);
       const filled = cards.filter((c) => c.querySelector('.est-sales-day')?.textContent.trim()).length;
       const now = filled + ':' + cards.reduce((n, c) => n + c.textContent.length, 0);
       if (now !== before) { before = now; stableSince = Date.now(); }
-      if (filled && Date.now() - stableSince > SETTLED) return;
+      if (filled && Date.now() - stableSince > (filled >= cards.length * 0.6 ? SETTLED_FAST : SETTLED)) return;
     }
   }
 
   async function scrollResults(job) {
+    job.pages = Math.min(job.pages, existingPages() || job.pages);
     let current = 1;
     let bottomSince = 0;
     let hidden = false;
@@ -382,7 +394,7 @@
       if (current >= job.pages) {
         const end = Date.now() + LAST_SCROLL;
         while (Date.now() < end && !document.hidden) await gesture();
-        await settled();
+        await settled(current);
         return { seen: current, reason: 'complete' };
       }
 
@@ -397,7 +409,7 @@
       if (el.scrollTop + innerHeight >= el.scrollHeight - 5) {
         bottomSince = bottomSince || Date.now();
         if (Date.now() - bottomSince > BOTTOM_WAIT) {
-          await settled();
+          await settled(current);
           return { seen: current, reason: 'no more pages' };
         }
         await sleep(500);
