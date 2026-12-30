@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         claude-amazon-scraper
 // @namespace    https://github.com/angelo18181818/claude-amazon-scraper
-// @version      2.5.2
+// @version      2.5.3
 // @description  Claude sends a link; your browser opens the Amazon page, scrolls it and sends the data back.
 // @match        https://www.amazon.it/*
 // @match        https://www.amazon.com/*
@@ -195,9 +195,13 @@
   }
 
   // Infy Scroll divider «∞ PAGE n»: it appears when page n has been appended.
+  // Once one is found by its id, the slow search through the whole page is never needed again.
+  let dividerIds = false;
   function divider(n) {
-    return document.getElementById('infy-scroll-divider-' + n) ||
-      [...document.querySelectorAll('div, li, span')].find((e) =>
+    const byId = document.getElementById('infy-scroll-divider-' + n);
+    if (byId) dividerIds = true;
+    if (byId || dividerIds) return byId;
+    return [...document.querySelectorAll('div, li, span')].find((e) =>
         e.childElementCount <= 3 && e.textContent.length < 20 &&
         new RegExp('^\\W*PAGE\\s*' + n + '$', 'i').test(e.textContent.trim())) || null;
   }
@@ -238,7 +242,7 @@
       await frame();
       if (userScrolling()) return false;
       const now = performance.now();
-      t += Math.min(50, now - previous); // no jumps if the tab was hidden
+      t += Math.min(250, now - previous); // real time even when the page is heavy, no jumps if the tab was hidden
       previous = now;
       const step = Math.round(position(Math.min(t, duration))) - done;
       if (step) { window.scrollBy({ top: step * direction, left: 0, behavior: 'instant' }); done += step; }
@@ -360,6 +364,30 @@
     return [...document.querySelectorAll('[data-component-type="s-search-result"]')].filter((c) => (!start || after(start, c)) && (!end || !after(end, c)));
   }
 
+  // Pages already passed: Chrome stops drawing them until they are needed, so a long search stays quick.
+  // Nothing is removed: books and data stay in the page.
+  function restPage(n) {
+    const cards = cardsOf(n).map((c) => {
+      const s = getComputedStyle(c);
+      const edges = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((t, k) => t + (parseFloat(s[k]) || 0), 0);
+      return [c, c.getBoundingClientRect().height - edges];
+    });
+    for (const [c, height] of cards) {
+      if (height <= 0) continue;
+      c.style.containIntrinsicSize = 'auto ' + height + 'px';
+      c.style.contentVisibility = 'auto';
+    }
+  }
+
+  // Before sending: every page back to normal.
+  function wakePages() {
+    for (const c of document.querySelectorAll('[data-component-type="s-search-result"]')) {
+      c.style.removeProperty('contain-intrinsic-size');
+      c.style.removeProperty('content-visibility');
+      if (!c.getAttribute('style')) c.removeAttribute('style');
+    }
+  }
+
   // Waits until BookBeam has filled page n: some data is there and nothing changes any more.
   async function settled(n) {
     let before = '';
@@ -403,6 +431,7 @@
       if (next && next.getBoundingClientRect().top <= innerHeight) {
         current += 1;
         report(job.id, 'scrolling', current);
+        if (current > 3) restPage(current - 3); // two pages back stay ready: BookBeam may still be filling them
         continue;
       }
       const el = scroller();
@@ -761,6 +790,7 @@
 
   function snapshot() {
     host.remove();
+    wakePages();
     const text = document.body.innerText;
     const copy = document.documentElement.cloneNode(true);
     copy.querySelectorAll('script, style, noscript, link, iframe').forEach((e) => e.remove());

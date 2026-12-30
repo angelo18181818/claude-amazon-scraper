@@ -99,6 +99,8 @@ Run `python scraper.py` alone to see every command.
 
 **Updating from 2.5.1:** install the userscript again and replace `scraper.py`. Version 2.5.2 opens each search once instead of twice, scrolls with shorter pauses and closes the last page as soon as its BookBeam data has stopped changing.
 
+**Updating from 2.5.2:** install the userscript again and replace `scraper.py`. Version 2.5.3 stays quick on long searches: pages already read rest until the data is sent, and the next page is found without checking the whole document. `scraper.py` now prints the seconds spent on each page.
+
 ## What it does not do
 
 - It never opens seller or publisher accounts, sign-in, cart or payment pages.

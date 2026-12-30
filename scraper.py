@@ -167,7 +167,11 @@ class Bridge(BaseHTTPRequestHandler):
                 pass   # the tab checks that the request is still active
             elif self.path == '/status':
                 job['state'] = state
-                print('  ' + {'scrolling': f"page {data.get('page')} of {job['pages']}",
+                now, last = time.monotonic(), job.get('last')
+                spent = f" (previous one in {now - last:.0f} s)" if last and state == 'scrolling' else ''
+                if state == 'scrolling':
+                    job['last'] = now
+                print('  ' + {'scrolling': f"page {data.get('page')} of {job['pages']}{spent}",
                               'hidden': 'the tab is hidden: keep it visible',
                               'lost': 'the tab moved to another page: reading stopped',
                               'error': f"error in the userscript: {data.get('page')}",
